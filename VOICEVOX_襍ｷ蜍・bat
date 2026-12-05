@@ -1,0 +1,53 @@
+@echo off
+chcp 65001 >nul
+setlocal EnableDelayedExpansion
+title VOICEVOX エンジン (My DAW 用) - 閉じないでください
+set "EXE="
+set "CFG=%~dp0VOICEVOX_path.txt"
+
+rem 1) 前回見つけた場所
+if exist "%CFG%" set /p EXE=<"%CFG%"
+if defined EXE if not exist "!EXE!" set "EXE="
+
+rem 2) よくあるインストール先を探す
+if not defined EXE for %%R in ("%LOCALAPPDATA%\Programs\VOICEVOX" "%ProgramFiles%\VOICEVOX" "%ProgramFiles(x86)%\VOICEVOX" "%LOCALAPPDATA%\VOICEVOX" "%APPDATA%\VOICEVOX" "C:\VOICEVOX" "D:\VOICEVOX") do (
+  if not defined EXE for %%N in (run.exe vv-engine.exe) do (
+    if not defined EXE if exist "%%~R\vv-engine\%%N" set "EXE=%%~R\vv-engine\%%N"
+    if not defined EXE if exist "%%~R\%%N" set "EXE=%%~R\%%N"
+  )
+)
+
+rem 3) それでも無ければ、実行中の VOICEVOX から場所を調べる / 全体検索
+if not defined EXE (
+  echo VOICEVOX の場所を検索しています (少し時間がかかります)...
+  for %%R in ("%LOCALAPPDATA%" "%ProgramFiles%" "%ProgramFiles(x86)%" "%APPDATA%") do (
+    if not defined EXE for /f "delims=" %%F in ('dir /s /b "%%~R\run.exe" 2^>nul ^| findstr /i "vv-engine"') do if not defined EXE set "EXE=%%F"
+  )
+)
+
+rem 4) 手入力 (run.exe をこの窓へドラッグ&ドロップ)
+if not defined EXE (
+  echo.
+  echo VOICEVOX のエンジンが見つかりませんでした。
+  echo VOICEVOX のインストール先フォルダ内の vv-engine フォルダにある run.exe を、
+  echo この窓にドラッグ&ドロップして Enter を押してください。
+  echo  (場所の例: C:\Users\あなた\AppData\Local\Programs\VOICEVOX\vv-engine\run.exe)
+  echo  (VOICEVOX のショートカットを右クリック→「ファイルの場所を開く」でも探せます)
+  set /p EXE=ここに:
+  set EXE=!EXE:"=!
+)
+if not exist "!EXE!" (
+  echo 指定のファイルが見つかりません。VOICEVOX_導入.bat を実行してください。
+  pause
+  exit /b 1
+)
+>"%CFG%" echo !EXE!
+echo 見つかりました: !EXE!
+echo.
+echo VOICEVOX エンジンを起動しています (ポート 50021、ブラウザからの接続を許可)...
+echo この窓は閉じないでください。終了するときは、この窓を閉じます。
+echo (VOICEVOX のエディタ本体が起動している場合は先に閉じてください: ポートが重なります)
+echo.
+rem GPU を使う場合は次の行の先頭の rem を消してください:  set "GPU=--use_gpu"
+"!EXE!" --host 127.0.0.1 --port 50021 --cors_policy_mode all %GPU%
+pause

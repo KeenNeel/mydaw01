@@ -1,0 +1,246 @@
+/**
+ * My DAW — AI補助用 Google Apps Script (Gemini API)  v4.27
+ *   v4.27: 短くした・最後の行にEND目印
+ *   v4.26: Geminiが混雑(503/429)の時は待って再試行し、だめなら軽いモデルで答える
+ *   v4.23: 接続診断(diag)に対応・考える量の設定を受け付けないモデルでも自動で切り替え
+ *   v4.21: 速さ設定(考える量を減らして高速化)と「AIが考えたこと(summary)」に対応。
+ *   v4.6: DAWから送られる最新の操作ガイド(コード/音色/シンセ/エフェクト/ミックス/編成/コーラス/テンポ/歌詞/マスター)をそのまま使います。
+ *   AI作曲アシスタントの3モード + 条件提案に対応します。
+ *     action: 'compose'  … プロンプトだけでゼロから曲全体を設計 (構成・条件・コード・音色・歌詞)
+ *     action: 'revise'   … 今の曲(要約)を受け取り、指示に沿って必要な所だけを修正
+ *     action: 'chat'     … 会話履歴つきで相談しながら作曲 (返答 + 変更アクション)
+ *     action: 'generate' … 文章から「生成条件」だけを提案 (生成コンソールのAI補助)
+ *
+ * 【貼り付けの確認】 このファイルの一番最後の行は「// ===== END My DAW Code.gs =====」です。
+ *   そこまで貼れていないと「Unexpected end of input」になります。DAWの 入出力タブ → AI設定 →「📋 Code.gs をコピー」を使うと確実です。
+ *
+ * 【セットアップ】
+ * 1. https://script.google.com で新しいプロジェクトを作成し、このコードを Code.gs に貼り付けて保存。
+ * 2. Google AI Studio (https://aistudio.google.com/apikey) で Gemini API キーを発行。
+ * 3. エディタ左の「プロジェクトの設定(歯車)」→「スクリプト プロパティ」に追加:
+ *      GEMINI_API_KEY = (発行したキー)
+ *      GEMINI_MODEL   = gemini-flash-latest   ← 省略可。既定モデル (DAWの入出力タブ→AI設定でモデルを選ぶと、そちらが優先されます)
+ * 4. 「デプロイ」→「新しいデプロイ」→ 種類:ウェブアプリ
+ *      次のユーザーとして実行: 自分 / アクセスできるユーザー: 全員
+ *    → 発行された URL (…/exec) を My DAW の「入出力」タブ → AI設定 に貼り付け、「接続テスト」。
+ * 5. コードを修正したら「デプロイを管理」→ 編集 → バージョン「新バージョン」で再デプロイしてください。
+ *
+ * ※ URLを知っている人は誰でも呼び出せるため、URLは他人に共有しないでください。
+ *    気になる場合は SHARED_SECRET をスクリプトプロパティに設定し、DAW側のURL末尾に ?k=合言葉 を付けます。
+ */
+
+const DEFAULT_MODEL = 'gemini-flash-latest';
+const CODE_VERSION = '4.27';
+var LAST_THINK = null;
+
+function doGet(e) {
+  return json_({ ok: true, msg: 'My DAW GAS is running', model: model_() });
+}
+
+function doPost(e) {
+  try {
+    const secret = prop_('SHARED_SECRET');
+    if (secret && (!e.parameter || e.parameter.k !== secret)) return json_({ ok: false, error: 'unauthorized' });
+    const req = JSON.parse((e.postData && e.postData.contents) || '{}');
+    REQ_SPEED = String(req.speed || 'fast');
+    REQ_MODEL = (typeof req.model === 'string' && /^[a-zA-Z0-9._\-]{3,80}$/.test(req.model)) ? req.model.replace(/^models\//, '') : '';
+    switch (req.action) {
+      case 'ping':
+        return json_({ ok: true, version: CODE_VERSION, model: model_(), hasKey: !!prop_('GEMINI_API_KEY') });
+      case 'diag': {
+        var t0 = Date.now(), out = gemini_('JSONだけで答える。', [{ role: 'user', parts: [{ text: '{"reply":"OK"} とだけ返して' }] }]);
+        return json_({ ok: true, version: CODE_VERSION, model: USED_MODEL || model_(), speed: REQ_SPEED, ms: Date.now() - t0, raw: String(out).slice(0, 200), think: LAST_THINK });
+      }
+      case 'models':
+        return json_({ ok: true, models: listModels_() });
+      case 'compose':
+      case 'revise':
+      case 'chat':
+        return json_(Object.assign({ ok: true }, songAgent_(req.action, String(req.prompt || ''), req.song || {}, req.catalog || {}, req.history || [])));
+      case 'generate':
+        return json_({ ok: true, plan: generatePlan_(String(req.prompt || ''), req.context || {}) });
+      default:
+        return json_({ ok: false, error: 'unknown action: ' + req.action });
+    }
+  } catch (err) {
+    return json_({ ok: false, error: String(err && err.message || err) });
+  }
+}
+
+/* ---------------- core ---------------- */
+function generatePlan_(prompt, ctx) {
+  const genres = ctx.genres || { pop: 'ポップ', anime: 'アニソン/J-ROCK', rock: 'ロック', ballad: 'バラード', jazz: 'ジャズ', bossa: 'ボサノバ', funk: 'ファンク', rnb: 'R&B', citypop: 'シティポップ', edm: 'EDM', lofi: 'Lo-Fi HipHop' };
+  const sectionTypes = ctx.sectionTypes || ['Intro', 'A', 'B', 'Sub', 'Chorus', 'Bridge', 'Interlude', 'Ending'];
+  const scope = ctx.scope || { all: true };
+
+  const system = [
+    'あなたはプロの作曲家・編曲家です。ユーザーの要望から、DAWで使う曲の設計図をJSONで返します。',
+    '出力はJSONオブジェクトのみ。説明文やコードブロックは出力しないこと。',
+    '',
+    '# JSONスキーマ',
+    '{',
+    '  "genre": ' + JSON.stringify(Object.keys(genres)) + ' のいずれか,',
+    '  "bpm": 整数(40-220), "key": "C|Db|D|Eb|E|F|F#|G|Ab|A|Bb|B", "mode": "major"|"minor",',
+    '  "swing": 0〜0.8 (0=ストレート, 0.6=3連シャッフル), "tension": 0|1|2 (0=3和音中心,1=7th,2=9th/11th/13th多め), "beats": 拍子の分子(通常4),',
+    '  "density": 0〜1 (全体の音数。0.3=ゆったり, 0.7=細かい),',
+    '  "techniques": {"cliche","lineCliche","slash","passing","hybrid","secdom","tritone","twofive","sdm","borrowed","sus4","pedal","deceptive","aug" それぞれ true/false},',
+    '  "modulation": "none"|"lastUp1"|"lastUp2"|"lastUp3"|"chorusUp"|"bridgeIV"|"parallel"|"relative",',
+    '  "progStyles": {セクション種別: ' + JSON.stringify(ctx.progStyles || ['auto', 'ohdo', 'canon', 'komuro', 'marusa', 'fourchord', 'circle', 'twofive', 'jazzturn', 'descend', 'andalusia', 'blues', 'royal_minor', 'pedal']) + ' のいずれか} (例 {"Chorus":"ohdo"}),',
+    '  "melodyOwner": "vocal"|"inst"|"both",',
+    '  "sections": [ {"type": ' + JSON.stringify(sectionTypes) + ' のいずれか, "name": "日本語のセクション名", "bars": 小節数, "chords": [各小節のコード文字列 × bars個] } ],',
+    '  "lyrics": "(任意) [セクション名] 見出し付きの歌詞。日本語はひらがな推奨",',
+    '  "comment": "どんな意図で作ったかの短い日本語説明(60字以内)"',
+    '}',
+    '',
+    '# コード表記ルール (厳守)',
+    '- 1小節を分割する場合は " | " で区切る。例: "C | G/B", 拍の重み付きは "Am7:3 | D7:1"',
+    '- 使える表記: C, Cm, C7, CM7, Cm7, CmM7, C6, Cm6, C69, Csus4, Csus2, C7sus4, Cadd9, Caug, Caug7, Cdim, Cdim7, Cm7-5, C7-5, C9, CM9, Cm9, C11, C13, C7(b9), C7(#9), C7(#11), C7(b13), C7(9,13), C7alt, 分数/オンコード C/E や F/G',
+    '- 臨時記号は # または b。全角は使わない。休符は "N.C."',
+    '',
+    '# 技法 (techniques) の意味 — 該当する表現を使いたい場合に true',
+    '- クリシェ: マイナー Am → AmM7 → Am7 → Am6、メジャー C → CM7 → C7 → C6',
+    '- スラッシュコード: C → G/B → Am → Am/G のようにベースを滑らかに',
+    '- パッシングディミニッシュ: C → C#dim7 → Dm7 (半音で繋ぐ)',
+    '- ハイブリッドコード: G7 の代わりに F/G、ペダルで F/C, G/C',
+    '- セカンダリードミナント: C → A7 → Dm, C → D7 → G',
+    '',
+    '# 構成の目安',
+    '- J-POP: Intro4, A8, B8, Chorus8, Interlude4, A8, B8, Chorus8, Bridge8, Sub4, Chorus8, Ending4',
+    '- 各sectionsのchords配列の長さは必ずbarsと一致させる。',
+    '- サビ(Chorus)は盛り上がり、Bメロは緊張感、Endingはトニックで終止。'
+  ].join('\n');
+
+  const user = [
+    '## 要望', prompt || 'おまかせで1曲',
+    '',
+    '## 現在のDAW設定',
+    'ジャンル: ' + (ctx.genre || '') + ' / キー: ' + (ctx.key || '') + ' ' + (ctx.mode || '') + ' / BPM: ' + (ctx.bpm || '') + ' / 拍子: ' + (ctx.beats || 4) + '/' + (ctx.beatUnit || 4),
+    '現在の構成: ' + JSON.stringify(ctx.sections || []),
+    scope.all ? '生成範囲: 曲全体 (構成も提案してよい)' : ('生成範囲: ' + scope.fromBar + '〜' + scope.toBar + '小節のみ。sectionsにはこの範囲に入るコードを順番に、合計 ' + (scope.toBar - scope.fromBar + 1) + ' 小節分入れること。'),
+    '要望に明記がない項目は現在の設定を尊重してよい。'
+  ].join('\n');
+
+  const out = gemini_(system, [{ role: 'user', parts: [{ text: user }] }]);
+  return sanitizePlan_(parseJsonLoose_(out), genres, sectionTypes);
+}
+
+/* ---------------- AI作曲アシスタント (compose / revise / chat) ---------------- */
+function songAgent_(mode, prompt, song, cat, history) {
+  const C = cat || {};
+  // v4.6+: the DAW sends its complete, always-current action guide (all elements: chords/instruments/synths/effects/mix/
+  // ensemble/chorus/tempo/lyrics/master). Use it when present; the built-in text below is kept for older DAW versions.
+  const guide = typeof C.guide === 'string' && C.guide.length > 200 ? C.guide : null;
+  const system = guide || 'あなたはDAWの作曲アシスタントです。{"reply":"日本語の返答","summary":[],"actions":[]} のJSONだけを返してください。(DAWを最新版にすると詳しい指示が送られます)';
+
+  const songText = '## 現在の曲 (JSON)\n' + JSON.stringify(song);
+  const contents = [];
+  (history || []).slice(-16).forEach(function (m) {
+    if (!m || !m.text) return;
+    contents.push({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: String(m.text).slice(0, 2000) }] });
+  });
+  // history already contains the latest user message for chat mode; replace it with an enriched one
+  if (mode === 'chat' && contents.length && contents[contents.length - 1].role === 'user') contents.pop();
+  while (contents.length && contents[0].role !== 'user') contents.shift();
+  contents.push({ role: 'user', parts: [{ text: songText + '\n\n## ' + ({ compose: '作ってほしい曲', revise: '補正の指示', chat: 'メッセージ' }[mode]) + '\n' + (prompt || 'おまかせ') }] });
+  const out = parseJsonLoose_(gemini_(system, contents));
+  const actions = Array.isArray(out.actions) ? out.actions.filter(function (a) { return a && typeof a.type === 'string'; }).slice(0, 160) : [];
+  actions.forEach(function (a) {
+    if (a.type === 'chords' && Array.isArray(a.bars)) a.bars = a.bars.map(function (c) { return String(c).replace(/[　]/g, ' ').replace(/[＃♯]/g, '#').replace(/[♭]/g, 'b').trim() || 'N.C.'; });
+  });
+  return { reply: String(out.reply || ''), summary: Array.isArray(out.summary) ? out.summary.slice(0, 4).map(String) : (out.summary ? [String(out.summary)] : []), actions: actions, usedModel: USED_MODEL };
+}
+
+var REQ_SPEED = 'fast';
+function thinkVariants_(model) {
+  if (REQ_SPEED === 'quality') return [null];
+  var pro = /pro/.test(model);
+  if (REQ_SPEED === 'balanced') return [{ thinkingLevel: 'low' }, { thinkingBudget: pro ? 1024 : 512 }, null];
+  return [{ thinkingLevel: pro ? 'low' : 'minimal' }, { thinkingLevel: 'low' }, { thinkingBudget: pro ? 128 : 0 }, null];
+}
+// Gemini sometimes answers "503 high demand" / "429": wait and retry, then use a lighter model
+var FALLBACK_MODELS = ['gemini-flash-latest', 'gemini-flash-lite-latest'];
+var USED_MODEL = '';
+function gemini_(system, contents) {
+  var first = model_(), models = [first].concat(FALLBACK_MODELS.filter(function (m) { return m !== first; })), lastErr = null;
+  for (var mi = 0; mi < models.length; mi++) {
+    for (var attempt = 0; attempt < (mi === 0 ? 2 : 1); attempt++) {
+      if (attempt > 0 || mi > 0) Utilities.sleep(mi > 0 ? 800 : 2000);
+      try { var out = geminiOnce_(models[mi], system, contents); USED_MODEL = models[mi]; return out; }
+      catch (e) { if (!lastErr) lastErr = e; var m = String(e && e.message || e); if (!/ (503|429|500):|UNAVAILABLE|RESOURCE_EXHAUSTED|overloaded|high demand/i.test(m) && !(mi > 0 && / 404:/.test(m))) throw e; }
+    }
+  }
+  throw lastErr;
+}
+function geminiOnce_(model, system, contents) {
+  var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+  var vars = thinkVariants_(model), code = 0, text = '';
+  for (var i = 0; i < vars.length; i++) {
+    var gc = { responseMimeType: 'application/json' }; if (vars[i]) gc.thinkingConfig = vars[i];
+    var res = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { 'x-goog-api-key': requireKey_() }, payload: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: contents, generationConfig: gc }) });
+    code = res.getResponseCode(); text = res.getContentText();
+    if (code === 400 && vars[i] && i < vars.length - 1) continue; // this model does not accept that thinking setting → try the next one
+    LAST_THINK = vars[i]; break;
+  }
+  if (code !== 200) throw new Error('Gemini API ' + code + ': ' + text.slice(0, 400));
+  var data = JSON.parse(text);
+  var parts = (((data.candidates || [])[0] || {}).content || {}).parts || [];
+  return parts.filter(function (p) { return p.text && !p.thought; }).map(function (p) { return p.text; }).join('');
+}
+
+function sanitizePlan_(p, genres, sectionTypes) {
+  const plan = {};
+  if (p.genre && genres[p.genre]) plan.genre = p.genre;
+  if (+p.bpm) plan.bpm = Math.max(30, Math.min(300, Math.round(+p.bpm)));
+  if (typeof p.key === 'string' && /^[A-G][#b]?$/.test(p.key.trim())) plan.key = p.key.trim();
+  if (p.mode === 'major' || p.mode === 'minor') plan.mode = p.mode;
+  if (p.swing != null && !isNaN(+p.swing)) plan.swing = Math.max(0, Math.min(1, +p.swing));
+  if (p.tension != null && !isNaN(+p.tension)) plan.tension = Math.max(0, Math.min(2, Math.round(+p.tension)));
+  if (+p.beats) plan.beats = Math.max(1, Math.min(15, Math.round(+p.beats)));
+  if (p.techniques && typeof p.techniques === 'object') plan.techniques = p.techniques;
+  if (p.density != null && !isNaN(+p.density)) plan.density = Math.max(0, Math.min(1, +p.density));
+  if (typeof p.modulation === 'string') plan.modulation = p.modulation;
+  if (p.progStyles && typeof p.progStyles === 'object') plan.progStyles = p.progStyles;
+  if (typeof p.melodyOwner === 'string') plan.melodyOwner = p.melodyOwner;
+  plan.sections = (p.sections || []).filter(function (s) { return s && sectionTypes.indexOf(s.type) >= 0 && +s.bars > 0; }).map(function (s) {
+    const bars = Math.max(1, Math.min(64, Math.round(+s.bars)));
+    let chords = (s.chords || []).map(function (c) { return String(c).replace(/[　]/g, ' ').replace(/[＃♯]/g, '#').replace(/[♭]/g, 'b').trim(); }).filter(String);
+    if (!chords.length) chords = ['N.C.'];
+    while (chords.length < bars) chords = chords.concat(chords).slice(0, bars);
+    return { type: s.type, name: s.name ? String(s.name).slice(0, 20) : undefined, bars: bars, chords: chords.slice(0, bars) };
+  });
+  if (p.lyrics) plan.lyrics = String(p.lyrics).slice(0, 8000);
+  if (p.comment) plan.comment = String(p.comment).slice(0, 120);
+  return plan;
+}
+
+/* ---------------- helpers ---------------- */
+function parseJsonLoose_(s) {
+  try { return JSON.parse(s); } catch (e) { }
+  const m = String(s).match(/\{[\s\S]*\}/);
+  if (m) return JSON.parse(m[0]);
+  throw new Error('AI応答をJSONとして解析できませんでした: ' + String(s).slice(0, 200));
+}
+function prop_(k) { return PropertiesService.getScriptProperties().getProperty(k); }
+let REQ_MODEL = '';
+function model_() { return REQ_MODEL || prop_('GEMINI_MODEL') || DEFAULT_MODEL; }
+/* DAWの「モデル一覧取得」用: このAPIキーで generateContent が使える Gemini モデル */
+function listModels_() {
+  const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { muteHttpExceptions: true, headers: { 'x-goog-api-key': requireKey_() } });
+  if (res.getResponseCode() !== 200) throw new Error('ListModels ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 200));
+  const list = (JSON.parse(res.getContentText()).models || []).filter(function (m) { return /gemini/i.test(m.name) && (m.supportedGenerationMethods || []).indexOf('generateContent') >= 0 && !/tts|image|live|embedding|audio/i.test(m.name); });
+  return list.map(function (m) { return { id: String(m.name).replace(/^models\//, ''), name: m.displayName || '', input: m.inputTokenLimit || 0 }; });
+}
+function requireKey_() { const k = prop_('GEMINI_API_KEY'); if (!k) throw new Error('スクリプトプロパティ GEMINI_API_KEY が未設定です'); return k; }
+function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+
+/** エディタから実行して動作確認できます (実行ログに結果が出ます) */
+function testGenerate() {
+  const plan = generatePlan_('切ないシティポップ。BPM110、キーEb。サビにセカンダリードミナントとパッシングディミニッシュ。Bメロはクリシェ。', { genre: 'citypop', key: 'Eb', mode: 'major', bpm: 110, beats: 4, beatUnit: 4, scope: { all: true } });
+  Logger.log(JSON.stringify(plan, null, 2));
+}
+
+/* エディタから試す: 実行 → testCompose */
+function testCompose() {
+  Logger.log(JSON.stringify(songAgent_('compose', '夏の終わりの切ないシティポップ、BPM110、歌詞も', { sections: [], tracks: [] }, {}, []), null, 2));
+}
+// ===== END My DAW Code.gs v4.27 (この行まで貼れていればOK) =====
