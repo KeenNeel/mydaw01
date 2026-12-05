@@ -1461,6 +1461,24 @@ body.lglight .meterbar,body.lglight .vu{transition:none!important}
 .kau{--ka:0%;background:linear-gradient(90deg,#ff5fa8 var(--ka),#f2f2f2 var(--ka));-webkit-background-clip:text;background-clip:text;color:transparent;font-weight:700}
 #karaWin ruby rt{font-size:.42em;line-height:1;opacity:.95}
 .kaempty{font-size:15px;color:var(--dim,#8b94a3);line-height:1.8}
+/* コード表（曲全体のコード） */
+.modal.cshmodal{width:min(1240px,94vw)!important;max-width:94vw!important}
+.cshdlg{display:flex;flex-direction:column;gap:8px;width:100%}
+.cshhead{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.cshgrid{display:flex;flex-direction:column;gap:6px;max-height:calc(100vh - 470px);min-height:160px;overflow:auto;padding-right:4px}
+.cshrow{display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px;align-items:start;padding:3px 4px;border-radius:8px}
+.cshrow.sel{background:#ffffff0d}
+.cshname{display:grid;grid-template-columns:1fr auto;gap:0 4px;padding:3px 6px;background:#ffffff08;border-radius:6px;align-items:center}.cshname label{grid-column:1/3}
+.cshname button{padding:0 8px;font-size:12px}
+.cshcells{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px}
+.cshbar{display:flex;flex-direction:column}.cshbar small{font-size:10px;opacity:.55;padding-left:3px}
+.cshcell{width:100%;font-size:15px;font-weight:600;padding:5px 6px;text-align:center}
+.cshcell.bad{outline:2px solid #e5484d;color:#ff8a8a}
+.cshtxt{width:100%;font-family:ui-monospace,Consolas,monospace;font-size:14px;line-height:1.6}
+.cshtools{display:flex;flex-direction:column;gap:4px;border-top:1px solid var(--line2,#3a414e);padding-top:8px}
+.cshtool{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.cshtool>b{min-width:96px}
+.cshdraft{display:inline-flex;gap:2px}
+.cshbtns{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;margin-top:4px}.cshbtns button{width:auto!important;flex:0 0 auto;white-space:nowrap}.cshbtns .cshdirty{font-size:12.5px}
 </style></head><body>
 <script>try{var _t=localStorage.getItem("daw.theme");if(_t&&_t!=="amp")document.body.classList.add("th-"+_t)}catch(e){}</script>
 <div id="app">
@@ -1903,7 +1921,7 @@ ia.IXMAX_VAL=8206;var sa={};sa.SFBMAX=3*c.SBMAX_s;c.ENCDELAY=576;c.POSTDELAY=115
 u.setModules(B,G,f,b,v,a,m,z,g);G.setModules(B,g,m,a);z.setModules(G,m);f.setModules(u);v.setModules(G,e,b,l);b.setModules(l,e,u.enc.psy);e.setModules(G);l.setModules(b);a.setModules(u,G,m);w.setModules(d,g);d.setModules(m,z,f);var q=u.lame_init();q.num_channels=c;q.in_samplerate=k;q.brate=n;q.mode=la.STEREO;q.quality=3;q.bWriteVbrTag=!1;q.disable_reservoir=!0;q.write_id3tag_automatic=!1;u.lame_init_params(q);var D=1152,p=0|1.25*D+7200,r=new Int8Array(p);this.encodeBuffer=function(a,b){1==c&&(b=a);
 a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buffer(q,a,b,a.length,r,0,p);return new Int8Array(r.subarray(0,a))};this.flush=function(){var a=u.lame_encode_flush(q,r,0,p);return new Int8Array(r.subarray(0,a))}};lamejs.WavHeader=Fa}lamejs();
 </script><script>
-const DEMO_VER='1795305535';
+const DEMO_VER='1796442237';
 /* =====================================================================
    Web Audio の互換対策（いちばん最初に読む）
    ・古い Safari: webkitAudioContext / webkitOfflineAudioContext、コールバック式の decodeAudioData、new AudioBuffer が無い
@@ -2859,6 +2877,7 @@ async function loadProject(o){
  if(!o.master||o.master.limV!==2){S.master.lim=true;S.master.limV=2}
  S.tempo=(Array.isArray(o.tempo)&&o.tempo.length)?o.tempo.map(p=>({q:+p.q||0,bpm:clamp(+p.bpm||120,10,360)})):[{q:0,bpm:clamp(o.bpm||120,10,360)}];S.tempo[0].q=0;S.bpm=S.tempo[0].bpm;S.sig=o.sig||{n:4,d:4};S.key=o.key||{root:0,mode:'major'};
  S.swing=o.swing||50;S.loop=o.loop||{on:false,start:0,end:16};S.lyrAll=o.lyrAll;S.lyrTrack=o.lyrTrack;
+ S.sections=o.sections||[];S.selSec=null;ensureBars();
  setTracks(list);S.tracks.forEach(t=>{if(t.type==='audio')t.monitor=false});S.sel=S.tracks[0].id;
  afterStateReplace();
  HIST.stack=[];HIST.redo=[];HIST.last=projSnap();HIST.saved=HIST.last;
@@ -19558,6 +19577,178 @@ FS_FEAT.push(['歌詞の表示（ルビつき・カラオケ）','歌詞をセ�
  }
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',add);else add();
 })();
+/* =====================================================================
+   📋 コード表（曲全体のコードを 1 つの画面で編集する）
+   ・区間（イントロ・Aメロ・サビ…）ごとに 1 行、小節ごとに 1 マス。曲全体のコードを一度に見て直せる
+   ・「適用」しても窓は閉じないので、▶ で聴いて → 直して → また聴く、をくり返して編曲を試せる（Ctrl+Z で戻せる）
+   ・移調（全体／選んだ区間）・区間のコピー・文字でまとめて編集・「案」として保存して聴きくらべ
+   ・書き込むときは今のコードクリップの形をそのまま使い、足りない所だけ区間ごとにクリップを足す
+   ===================================================================== */
+const CSH={track:null,cells:[],rows:[],sel:new Set(),dirty:false,text:false,fit:false,msg:'',closeArm:false};
+function cshChordTracks(){return S.tracks.filter(t=>t.type==='chord')}
+function cshTrack(){
+ const L=cshChordTracks();let t=CSH.track&&getTrack(CSH.track);
+ if(!t||t.type!=='chord'){const s=getTrack(S.sel);t=s&&s.type==='chord'?s:(L.find(x=>x.clips.some(c=>c.chords&&c.chords.length))||L[0]||null)}
+ CSH.track=t&&t.id;return t;
+}
+function cshAbs(t){
+ const out=[];if(!t)return out;
+ for(const c of t.clips)for(const ch of (c.chords||[])){const a=c.start+ch.s,b=Math.min(c.start+ch.s+ch.l,c.start+c.len);if(b>a+1e-6)out.push({s:a,l:b-a,root:ch.root,q:ch.q,bass:ch.bass==null?null:ch.bass})}
+ return out.sort((x,y)=>x.s-y.s);
+}
+/* 行 = 区間。区間の外にコードがあるとき・区間が無いときは 8 小節ずつの行 */
+function cshMakeRows(abs){
+ const B=qpbar(),rows=secRanges().map(r=>({name:r.s.name,q0:r.q0,q1:r.q1,color:r.s.color}));
+ let end=rows.length?rows[rows.length-1].q1:0;
+ const need=Math.max(abs.reduce((m,c)=>Math.max(m,c.s+c.l),0),rows.length?0:Math.max(8*B,(S.bars||0)*B));
+ const top=Math.ceil(need/B-1e-6)*B;
+ while(end<top-1e-6){const q1=Math.min(top,end+8*B);rows.push({name:rows.some(r=>!r.extra)?'（区間の外）':`${Math.round(end/B)+1}〜${Math.round(q1/B)} 小節`,q0:end,q1,color:'#5b6472',extra:true});end=q1}
+ return rows;
+}
+function cshCellsFrom(abs,len){
+ const B=qpbar(),n=Math.round(len/B);if(!n)return[];
+ const cells=chordsToBarText(abs,n*B).split(/[|\n]/).map(x=>x.trim()).filter(x=>x.length);
+ while(cells.length<n)cells.push('-');return cells.slice(0,n);
+}
+function cshParse(){const r=barTextToChords('| '+CSH.cells.map(x=>String(x||'').trim()||'-').join(' | ')+' |');return r}
+function cshCellOK(x){x=String(x||'').trim();if(!x||x==='-')return true;return !barTextToChords('|'+x+'|').errs.length}
+function cshLoad(abs){
+ CSH.rows=cshMakeRows(abs);const len=CSH.rows.length?CSH.rows[CSH.rows.length-1].q1:0;
+ CSH.cells=cshCellsFrom(abs,len);
+}
+const cshClip=(L,a,b)=>L.filter(x=>x.s<b-1e-6&&x.s+x.l>a+1e-6).map(x=>{const s=Math.max(x.s,a),e=Math.min(x.s+x.l,b);return{s:+(s-a).toFixed(4),l:+(e-s).toFixed(4),root:x.root,q:x.q,bass:x.bass}});
+/* トラックに書き込む */
+function cshWrite(chords){
+ let t=cshTrack();
+ if(!t){t=newTrack('chord');t.name='コード';S.tracks.unshift(t);CSH.track=t.id}
+ const clips=t.clips.filter(c=>c.chords);
+ for(const c of clips)c.chords=cshClip(chords,c.start,c.start+c.len);
+ /* クリップの無い所（区間ごと）に、コードがあればクリップを足す */
+ for(const r of CSH.rows){
+  let pieces=[[r.q0,r.q1]];
+  for(const c of clips){const a=c.start,b=c.start+c.len;pieces=pieces.flatMap(([x,y])=>b<=x+1e-6||a>=y-1e-6?[[x,y]]:[[x,Math.max(x,a)],[Math.min(y,b),y]]).filter(([x,y])=>y-x>1e-6)}
+  for(const [x,y] of pieces){const ch=cshClip(chords,x,y);if(!ch.length)continue;t.clips.push({id:uid('c'),start:x,len:y-x,name:'コード（'+r.name+'）',chords:ch})}
+ }
+ t.clips.sort((a,b)=>a.start-b.start);
+ const end=Math.ceil(chords.reduce((m,c)=>Math.max(m,c.s+c.l),0)/qpbar()-1e-6);if(end>S.bars)S.bars=end;
+ return t;
+}
+async function cshApply(){
+ const r=cshParse();
+ if(r.errs.length){CSH.msg='✕ 読めないコード: '+r.errs.slice(0,6).join('、')+(r.errs.length>6?' …':'');cshDraw();return false}
+ let fitN=0;
+ await histGroup(()=>{
+  const t=cshWrite(r.chords);
+  if(CSH.fit&&typeof cfPlanDAW==='function'&&CF.base){const plan=cfPlanDAW(cfTracks(),'changed');fitN=cfApplyPlan(plan);cfDone()}
+  if(typeof perfRegenFor==='function')perfRegenFor(t);
+ });
+ renderAll();checkHistory();CSH.dirty=false;CSH.closeArm=false;
+ CSH.msg=`✓ 適用しました（${r.chords.length} コード${fitN?`・MIDI の ${fitN} 音をコードに合わせました`:''}）。▶ で聴けます。Ctrl+Z で戻せます`;
+ cshDraw();return true;
+}
+async function cshPlayFrom(q){if(CSH.dirty&&!(await cshApply()))return;if(S.playing)stop();setPos(q);play(true);cshDraw()}
+function cshTranspose(d){
+ const r=cshParse();if(r.errs.length){CSH.msg='✕ 読めないコードがあるので移調できません: '+r.errs.slice(0,3).join('、');cshDraw();return}
+ const sel=[...CSH.sel].map(i=>CSH.rows[i]).filter(Boolean);
+ const inSel=s=>!sel.length||sel.some(x=>s>=x.q0-1e-6&&s<x.q1-1e-6);
+ const L=r.chords.map(c=>inSel(c.s)?{...c,root:((c.root+d)%12+12)%12,bass:c.bass==null?null:((c.bass+d)%12+12)%12}:c);
+ const len=CSH.rows.length?CSH.rows[CSH.rows.length-1].q1:0;CSH.cells=cshCellsFrom(L,len);
+ CSH.dirty=true;CSH.msg=`${sel.length?'選んだ区間':'曲全体'}を ${d>0?'+':''}${d} 半音移調しました（まだ適用していません）`;cshDraw();
+}
+function cshCopy(from,to){
+ const B=qpbar(),A=CSH.rows[from],T=CSH.rows[to];if(!A||!T||from===to)return;
+ const a0=Math.round(A.q0/B),na=Math.round((A.q1-A.q0)/B),t0=Math.round(T.q0/B),nt=Math.round((T.q1-T.q0)/B);
+ const src=CSH.cells.slice(a0,a0+na);for(let i=0;i<nt;i++)CSH.cells[t0+i]=src[i%na]||'-';
+ /* コピー元の頭が「-」（前から続く）なら、元の区間の直前のコードを入れる */
+ if(String(CSH.cells[t0]).trim().startsWith('-')){const r=cshParse(),c=r.chords.filter(x=>x.s<=A.q0+1e-6&&x.s+x.l>A.q0+1e-6)[0];if(c)CSH.cells[t0]=String(CSH.cells[t0]).replace(/^-/,chordName(c))}
+ CSH.dirty=true;CSH.msg=`「${A.name}」のコードを「${T.name}」にコピーしました（まだ適用していません）`;cshDraw();
+}
+/* 案（いくつかの進行を保存して聴きくらべ） */
+function cshDrafts(){const t=cshTrack();return t?(t.chordDrafts||(t.chordDrafts=[])):[]}
+function cshSaveDraft(name){
+ const r=cshParse();if(r.errs.length){CSH.msg='✕ 読めないコードがあるので保存できません';cshDraw();return}
+ let t=cshTrack();if(!t){CSH.msg='コードトラックがありません。先に「適用」してください';cshDraw();return}
+ const L=cshDrafts();L.push({id:uid('d'),name:name||`案 ${L.length+1}`,at:new Date().toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}),chords:r.chords});
+ checkHistory();CSH.msg=`「${L[L.length-1].name}」として保存しました（曲のファイルにも入ります）`;cshDraw();
+}
+function cshLoadDraft(d){CSH.rows=cshMakeRows(d.chords);const len=CSH.rows.length?CSH.rows[CSH.rows.length-1].q1:0;CSH.cells=cshCellsFrom(d.chords,len);CSH.dirty=true;CSH.closeArm=false;CSH.msg=`「${d.name}」を読み込みました。「適用」で曲に入ります`;cshDraw()}
+/* 文字でまとめて編集 */
+function cshToText(){const B=qpbar();return CSH.rows.map(r=>{const a=Math.round(r.q0/B),n=Math.round((r.q1-r.q0)/B);return`【${r.name}】 | `+CSH.cells.slice(a,a+n).join(' | ')+' |'}).join('\n')}
+function cshFromText(txt){
+ const B=qpbar(),lines=String(txt).split(/\n/).map(x=>x.trim()).filter(Boolean);let k=0,warn=[];
+ for(const ln of lines){const m=/^【([^】]*)】(.*)$/.exec(ln);const body=m?m[2]:ln;const r=CSH.rows[k];if(!r)break;
+  const bars=body.split('|').map(x=>x.trim()).filter(x=>x.length),a=Math.round(r.q0/B),n=Math.round((r.q1-r.q0)/B);
+  if(bars.length!==n)warn.push(`${r.name}（${bars.length}/${n} 小節）`);
+  for(let i=0;i<n;i++)CSH.cells[a+i]=bars[i]||'-';k++}
+ CSH.dirty=true;CSH.msg=warn.length?'小節の数が合わない行がありました（足りない所は「-」、多い所は切りました）: '+warn.join('、'):'文字の内容を表に入れました（まだ適用していません）';
+}
+let cshBox=null;
+function cshDraw(){
+ if(!cshBox||!cshBox.isConnected)return;
+ const B=qpbar(),t=cshTrack(),ctr=cshChordTracks(),drafts=cshDrafts();
+ const head=el('div',{class:'cshhead'},
+  ctr.length>1?el('select',{'aria-label':'コードトラック',onchange:e=>{CSH.track=e.target.value;cshLoad(cshAbs(cshTrack()));CSH.dirty=false;cshDraw()}},...ctr.map(x=>el('option',{value:x.id,selected:x===t},x.name))):el('b',{},t?t.name:'（コードトラックはまだありません。適用すると作ります）'),
+  el('span',{class:'muted'},`キー ${NOTE_NAMES[S.key.root]}${S.key.mode==='minor'?' マイナー':' メジャー'} ・ ${S.sig.n}/${S.sig.d} 拍子 ・ ${CSH.cells.length} 小節`),
+  el('span',{style:'flex:1'}),
+  el('button',{title:'コードの書き方',onclick:()=>{CSH.msg='書き方: C ／ Am7 ／ F/A（オンコード・F on A でも可）／ G7(♭9) ／ 1 小節に 2 つ: C G ／ 拍数指定: C:3 G:1 ／ 前のコードを伸ばす: - ／ 黒鍵は B♭・Bb・B- ・A# のどれでも';cshDraw()}},'📖 書き方'),
+  el('label',{class:'lyrck'},el('input',{type:'checkbox',checked:CSH.text,onchange:e=>{if(!e.target.checked){const ta=cshBox.querySelector('textarea.cshtxt');if(ta)cshFromText(ta.value)}CSH.text=e.target.checked;cshDraw()}}),' 文字でまとめて編集'));
+ let main;
+ if(CSH.text){main=el('textarea',{class:'cshtxt',rows:Math.min(22,CSH.rows.length+2),spellcheck:false,'aria-label':'曲全体のコード（文字）',oninput:()=>{CSH.dirty=true}},cshToText())}
+ else{
+  main=el('div',{class:'cshgrid'},...CSH.rows.map((r,ri)=>{
+   const a=Math.round(r.q0/B),n=Math.round((r.q1-r.q0)/B);
+   const cells=[];for(let i=0;i<n;i++){const bi=a+i;
+    const inp=el('input',{type:'text',value:CSH.cells[bi]||'-',class:'cshcell'+(cshCellOK(CSH.cells[bi])?'':' bad'),'aria-label':`${bi+1} 小節目のコード`,spellcheck:false,
+     oninput:e=>{CSH.cells[bi]=e.target.value;CSH.dirty=true;CSH.closeArm=false;e.target.classList.toggle('bad',!cshCellOK(e.target.value));const d=cshBox.querySelector('.cshdirty');if(d)d.style.visibility='visible'},
+     onkeydown:e=>{if(e.key==='Enter'){e.preventDefault();const all=[...cshBox.querySelectorAll('.cshcell')];const k=all.indexOf(e.target);(all[k+(e.shiftKey?-1:1)]||e.target).focus()}},
+     onfocus:e=>e.target.select()});
+    cells.push(el('div',{class:'cshbar'},el('small',{},String(bi+1)),inp))}
+   return el('div',{class:'cshrow'+(CSH.sel.has(ri)?' sel':'')},
+    el('div',{class:'cshname',style:`border-left:6px solid ${r.color||'#888'}`},
+     el('label',{title:'移調・コピーの対象に選ぶ'},el('input',{type:'checkbox',checked:CSH.sel.has(ri),onchange:e=>{e.target.checked?CSH.sel.add(ri):CSH.sel.delete(ri);cshDraw()}}),' ',el('b',{},r.name)),
+     el('small',{class:'muted'},`${a+1}〜${a+n} 小節`),
+     el('button',{title:'この区間から聴く（変更があれば先に適用）',onclick:()=>cshPlayFrom(r.q0)},'▶')),
+    el('div',{class:'cshcells'},...cells));
+  }));
+ }
+ const opts=CSH.rows.map((r,i)=>el('option',{value:i},r.name+(r.extra?'':` （${Math.round((r.q1-r.q0)/B)} 小節）`)));
+ const cf=el('select',{'aria-label':'コピー元'},...opts.map(o=>o.cloneNode(true))),ct=el('select',{'aria-label':'コピー先'},...opts.map(o=>o.cloneNode(true)));if(CSH.rows.length>1)ct.value='1';
+ const dn=el('input',{type:'text',placeholder:`案 ${drafts.length+1}`,style:'width:120px','aria-label':'案の名前'});
+ const tools=el('div',{class:'cshtools'},
+  el('div',{class:'cshtool'},el('b',{},'移調'),el('button',{onclick:()=>cshTranspose(-1)},'♭ −1'),el('button',{onclick:()=>cshTranspose(1)},'♯ ＋1'),el('small',{class:'muted'},CSH.sel.size?`選んだ ${CSH.sel.size} 区間`:'曲全体（区間の ☐ で選べる）')),
+  CSH.rows.length>1?el('div',{class:'cshtool'},el('b',{},'区間をコピー'),cf,el('span',{},'→'),ct,el('button',{onclick:()=>cshCopy(+cf.value,+ct.value)},'コピー')):null,
+  el('div',{class:'cshtool'},el('b',{},'案'),dn,el('button',{title:'今の表を案として保存（聴きくらべ用）',onclick:()=>cshSaveDraft(dn.value.trim())},'💾 保存'),
+   ...drafts.map(d=>el('span',{class:'cshdraft'},el('button',{title:`${d.at} に保存。読み込んで「適用」で曲に入ります`,onclick:()=>cshLoadDraft(d)},'📄 '+d.name),el('button',{title:'この案を消す','aria-label':d.name+' を消す',onclick:()=>{const L=cshDrafts();L.splice(L.indexOf(d),1);checkHistory();cshDraw()}},'✕')))));
+ cshBox.replaceChildren(...[head,
+  el('div',{class:'hint'},'1 マス = 1 小節。「C G」で 1 小節に 2 つ、「C:3 G:1」で拍数を指定、「-」または空欄で前のコードを伸ばします。Enter で次の小節へ。'),
+  main,tools,
+  el('label',{class:'lyrck',style:'margin-top:6px'},el('input',{type:'checkbox',checked:CSH.fit,onchange:e=>{CSH.fit=e.target.checked}}),' 適用するとき、MIDI トラック（ベース・鍵盤など）もコードに合わせる（DAW で直す）'),
+  CSH.msg?el('div',{class:/^✕/.test(CSH.msg)?'vvrwarn':'muted'},CSH.msg):null,
+  el('div',{class:'cshbtns'},
+   el('span',{class:'cshdirty vvrwarn',style:`visibility:${CSH.dirty?'visible':'hidden'};padding:4px 8px`},'まだ適用していない変更があります'),
+   el('span',{style:'flex:1'}),
+   el('button',{class:'addfx',onclick:async()=>{if(CSH.text){const ta=cshBox.querySelector('textarea.cshtxt');if(ta)cshFromText(ta.value)}await cshApply()}},'✓ 適用（窓は開いたまま）'),
+   el('button',{onclick:async()=>{if(CSH.text){const ta=cshBox.querySelector('textarea.cshtxt');if(ta)cshFromText(ta.value)}const sel=[...CSH.sel].map(i=>CSH.rows[i]).filter(Boolean);await cshPlayFrom(sel.length?sel[0].q0:(S.marker||0))}},S.playing?'▶ 適用して最初から':'▶ 適用して聴く'),
+   el('button',{disabled:!S.playing,onclick:()=>{if(S.playing)stop();cshDraw()}},'■ 停止'),
+   el('button',{onclick:()=>{if(CSH.dirty&&!CSH.closeArm){CSH.closeArm=true;CSH.msg='まだ適用していない変更があります。もう一度「閉じる」を押すと、変更を捨てて閉じます';cshDraw();return}if(S.playing)stop();closeModal()}},CSH.closeArm?'変更を捨てて閉じる':'閉じる'))].filter(Boolean));
+}
+function openChordSheet(o={}){
+ if(o.track)CSH.track=o.track;
+ const t=cshTrack();cshLoad(cshAbs(t));CSH.sel=new Set();CSH.dirty=false;CSH.msg='';CSH.closeArm=false;CSH.text=false;
+ cshBox=el('div',{class:'cshdlg'});openModal('📋 コード表 — 曲全体のコード',cshBox);
+ const m=$('.modal');if(m){m.classList.add('wide','cshmodal')}
+ cshDraw();
+}
+/* 入口: コードトラックの右クリック・上のバー・コードの編集の窓 */
+{const _tm=trackMenu;trackMenu=function(x,y,t){
+ if(!(t&&t.type==='chord'))return _tm(x,y,t);
+ const extra=['📋 曲全体のコードを編集（コード表）…',()=>openChordSheet({track:t.id})];
+ const sm=showMenu;showMenu=function(a,b,items){showMenu=sm;return sm(a,b,[extra,...items])};try{return _tm(x,y,t)}finally{showMenu=sm}}}
+{const _oe=openChordEditor;openChordEditor=function(t,c){const r=_oe(t,c);const body=$('.modal .cedit');if(body&&!body.querySelector('.cshlink')){body.prepend(el('div',{class:'mrow cshlink'},el('button',{onclick:()=>{S.chordCap=null;closeModal();openChordSheet({track:t.id})}},'📋 曲全体のコードを編集（コード表）…'),el('small',{class:'muted'},'このクリップだけでなく、全区間のコードを 1 つの表で直せます')))}return r}}
+(function cshBtn(){const add=()=>{const a=$('#fChordFit')||$('#fScale');if(!a){setTimeout(add,300);return}
+ if(!$('#fChordSheet')){const b=el('button',{id:'fChordSheet',class:'fb',title:'曲全体のコードを 1 つの表で編集（区間ごと・小節ごと）。適用しても窓は開いたままなので、聴きながら編曲を試せる'},'📋 コード表');b.addEventListener('click',()=>openChordSheet());a.before(b)}};
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',add);else add()})();
+FS_FEAT.push(['コード表（曲全体のコードを編集）','区間ごと・小節ごとの表で、曲全体のコードを一度に直します。適用しても窓は開いたままなので、聴きながら編曲を試せます。移調・区間のコピー・案の保存も','上のバーの「📋 コード表」、コードトラックの右クリック',()=>openChordSheet(),'#fChordSheet','コード 全体 一括 表 編集 編曲 進行 リハーモナイズ 移調 案 コード表 コード譜']);
 /* =====================================================================
    🎚 音量バランスを自動で整える
    トラックごとに実際の音を書き出して大きさ（聞こえる大きさ・LUFS に近い計り方）を測り、役割ごとの目安に合わせる
