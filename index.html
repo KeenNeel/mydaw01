@@ -2156,7 +2156,7 @@ ia.IXMAX_VAL=8206;var sa={};sa.SFBMAX=3*c.SBMAX_s;c.ENCDELAY=576;c.POSTDELAY=115
 u.setModules(B,G,f,b,v,a,m,z,g);G.setModules(B,g,m,a);z.setModules(G,m);f.setModules(u);v.setModules(G,e,b,l);b.setModules(l,e,u.enc.psy);e.setModules(G);l.setModules(b);a.setModules(u,G,m);w.setModules(d,g);d.setModules(m,z,f);var q=u.lame_init();q.num_channels=c;q.in_samplerate=k;q.brate=n;q.mode=la.STEREO;q.quality=3;q.bWriteVbrTag=!1;q.disable_reservoir=!0;q.write_id3tag_automatic=!1;u.lame_init_params(q);var D=1152,p=0|1.25*D+7200,r=new Int8Array(p);this.encodeBuffer=function(a,b){1==c&&(b=a);
 a.length>D&&(D=a.length,p=0|1.25*D+7200,r=new Int8Array(p));a=u.lame_encode_buffer(q,a,b,a.length,r,0,p);return new Int8Array(r.subarray(0,a))};this.flush=function(){var a=u.lame_encode_flush(q,r,0,p);return new Int8Array(r.subarray(0,a))}};lamejs.WavHeader=Fa}lamejs();
 </script><script>
-const DEMO_VER='1796551305';
+const DEMO_VER='1796572740';
 /* =====================================================================
    Web Audio の互換対策（いちばん最初に読む）
    ・古い Safari: webkitAudioContext / webkitOfflineAudioContext、コールバック式の decodeAudioData、new AudioBuffer が無い
@@ -20738,9 +20738,10 @@ function cs3CommitSections(){
   else{const o={id:uid('sec'),name:r.ref.name,bars:n,color:r.ref.color};r.ref.src=o;used.add(o);out.push(o)}});
  S.sections=out;S.selSecs&&S.selSecs.clear&&S.selSecs.clear();S.selSec=null;
 }
-cshApply=async function(){
+cshApply=async function(opt){
+ opt=opt&&typeof opt==='object'&&!(opt instanceof Event)?opt:{};
  const r=cshParse();
- if(r.errs.length){CSH.msg='✕ 読めないコード: '+r.errs.slice(0,6).join('、')+(r.errs.length>6?' …':'');cshDraw();return false}
+ if(r.errs.length&&!opt.force){CSH.msg='✕ 読めないコード: '+r.errs.slice(0,6).join('、')+(r.errs.length>6?' …':'');cshDraw();return false}
  const restr=!cs3Identity(),struct=CSH.struct||restr;let fitN=0;
  await histGroup(()=>{
   if(restr)cs3Rebuild();
@@ -20756,6 +20757,7 @@ cshApply=async function(){
  const keepCur=CSH.cur;cs3InitMaps();CSH.rows=cshMakeRows(cshParse().chords);CSH.cur=keepCur;
  CSH.dirty=false;CSH.closeArm=false;
  CSH.msg=`✓ 適用しました（${r.chords.length} コード・区間 ${S.sections.filter(s=>!CS3_GAP.test(s.name)).length} 個${restr?'・ほかのトラックも組み替え':''}${fitN?`・MIDI の ${fitN} 音をコードに合わせました`:''}）。左上の ▶ で聴けます。Ctrl+Z で戻せます`;
+ if(opt.auto)CSH.msg=`${opt.auto}（曲に入れました・メイン画面の区間にも出ます。Ctrl+Z で戻せます）`+(r.errs.length?`　※読めないコード（${r.errs.slice(0,3).join('、')}）は入れていません`:'');
  cshDraw();return true;
 };
 csDoAssign=cs3Assign;
@@ -22360,7 +22362,8 @@ csAudition=async function(it){
 };
 /* 区間の割り当ては、押したらすぐ曲に入れる */
 function cs3CommitNow(what){
- if(CSH.struct||!cs3Identity()){CSH.msg=`${what}（小節の追加・削除などがまだ適用されていないので、「✓ 適用」を押すと曲に入ります）`;cshDraw();return}
+ CSH._committed=Date.now();
+ if(CSH.struct||!cs3Identity()){cshApply({force:true,auto:what}).then(()=>cshDraw());return}   // 小節の追加・削除などがあっても、そのまま曲に入れる
  histGroup(()=>{cs3CommitSections();ensureBars()});renderAll();if(typeof renderSections==='function')renderSections();checkHistory();
  const keep={cur:CSH.cur,ra:CSH.ra,rb:CSH.rb,anchor:CSH.anchor,cells:CSH.cells.slice(),dirty:CSH.dirty};cs3InitMaps();CSH.cells=keep.cells;CSH.rows=cshMakeRows(cshParse().chords);Object.assign(CSH,{cur:keep.cur,ra:keep.ra,rb:keep.rb,anchor:keep.anchor,dirty:keep.dirty});
  CSH.msg=`${what}（曲の区間に入れました。Ctrl+Z で戻せます）`;cshDraw();
@@ -22386,6 +22389,9 @@ function cs3AfterHist(){if(!cshBox||!cshBox.isConnected)return;setTimeout(()=>{c
  if(w&&first){try{const p=JSON.parse(localStorage.getItem('daw.csvPos')||'null');if(p){w.style.setProperty('left',p.x+'px','important');w.style.top=p.y+'px';w.style.setProperty('right','auto','important');w.style.bottom='auto'}}catch(e){}
   w.addEventListener('pointerup',()=>{if(w.style.left){try{localStorage.setItem('daw.csvPos',JSON.stringify({x:parseInt(w.style.left),y:parseInt(w.style.top)}))}catch(e){}}})}
  return r}}
+
+/* 区間の小節の追加・削除・移動・コピー・切り取り・貼り付け・挿入も、すぐ曲（メイン画面の区間・各トラック）に入れる */
+{const _c=cs3Changed;cs3Changed=function(msg){const r=_c.apply(this,arguments);clearTimeout(cs3Changed._t);cs3Changed._t=setTimeout(()=>{if(!cshBox||!cshBox.isConnected)return;if(Date.now()-(CSH._committed||0)<200)return;cshApply({force:true,auto:String(msg||'変更しました').replace(/（[^）]*適用[^）]*）/g,'')}).then(()=>cshDraw())},0);return r}}
 /* =====================================================================
    コード表の伴奏: 4 小節ずつ作って順に鳴らす（すぐ鳴り始める・途中で止まらない）
    ・「▶ N 小節目から」: N 小節目から、コードの入っている所の最後まで（後ろの空の行は鳴らさない）
